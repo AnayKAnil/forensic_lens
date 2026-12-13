@@ -16,3 +16,4 @@ metadata_store/
 issued_docs/
 static/qrcodes/
 transactions.json
+.vscode/
