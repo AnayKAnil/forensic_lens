@@ -61,7 +61,11 @@ signed = w3.eth.account.sign_transaction(tx, private_key=PRIVATE_KEY)
 tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
 receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
 
-address = receipt.contractAddress
+raw_address = receipt["contractAddress"]
+if not raw_address:
+    raise SystemExit("Deployment receipt did not contain a contractAddress")
+address = Web3.to_checksum_address(raw_address)
+
 (BASE / "contract_abi.json").write_text(json.dumps(abi, indent=2), encoding="utf-8")
 
 deploy_dir = BASE / "deploy"

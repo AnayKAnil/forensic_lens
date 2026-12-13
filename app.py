@@ -216,7 +216,9 @@ def extract_minted_token_id(tx_receipt) -> int:
 def generate_qr_and_stamp_pdf(input_path: Path, token_id: int, output_pdf_path: Path):
     verify_url = f"{PUBLIC_BASE_URL}/verify?token_id={token_id}"
     qr_path = STATIC_QR_DIR / f"qr_token_{token_id}.png"
-    qrcode.make(verify_url).save(qr_path)
+    qr_img = qrcode.make(verify_url)
+    with open(qr_path, "wb") as qr_file:
+        qr_img.save(qr_file)
 
     if input_path.suffix.lower() == ".pdf":
         doc = fitz.open(str(input_path))
@@ -366,7 +368,7 @@ def issue():
             signed_tx = w3.eth.account.sign_transaction(tx, private_key=ADMIN_PRIVATE_KEY)
             tx_hash_bytes = w3.eth.send_raw_transaction(signed_tx.raw_transaction)
             receipt = w3.eth.wait_for_transaction_receipt(tx_hash_bytes)
-            tx_hash_hex = Web3.to_hex(receipt.transactionHash)
+            tx_hash_hex = Web3.to_hex(receipt["transactionHash"])
 
             token_id = extract_minted_token_id(receipt)
             final_uri = f"{PUBLIC_BASE_URL}/api/metadata/{token_id}"
