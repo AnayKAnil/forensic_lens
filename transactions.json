@@ -1,0 +1,14 @@
+{
+  "1": {
+    "token_id": 1,
+    "cert_id": "101",
+    "student_name": "Chakka",
+    "degree": "BCA",
+    "student_wallet": "0x127B1Da82c3857eC00D2C16261704711Ea442e69",
+    "doc_hash": "441f29d61f646a498af924e68fb127f9faeffe510e4025c92ae1cc753d88c4a6",
+    "tx_hash": "c711ab777f3aa4ca2fa1d4ac9d685f345c0ff23b6a5f2f271e24ee72f7631c1c",
+    "verify_url": "http://127.0.0.1:5000/verify?token_id=1",
+    "qr_url": "/static/qrcodes/qr_token_1.png",
+    "stamped_pdf_url": "/issued_doc/1"
+  }
+}

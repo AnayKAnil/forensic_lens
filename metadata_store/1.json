@@ -1,0 +1,27 @@
+{
+  "name": "Animus Soulbound Degree #1",
+  "description": "Non-transferable academic credential issued to Chakka.",
+  "image": "http://127.0.0.1:5000/static/animus-logo.png",
+  "attributes": [
+    {
+      "trait_type": "Student Name",
+      "value": "Chakka"
+    },
+    {
+      "trait_type": "Degree",
+      "value": "BCA"
+    },
+    {
+      "trait_type": "Certificate ID",
+      "value": "101"
+    },
+    {
+      "trait_type": "Custodial Wallet",
+      "value": "0x127B1Da82c3857eC00D2C16261704711Ea442e69"
+    },
+    {
+      "trait_type": "Digital Twin Hash",
+      "value": "441f29d61f646a498af924e68fb127f9faeffe510e4025c92ae1cc753d88c4a6"
+    }
+  ]
+}

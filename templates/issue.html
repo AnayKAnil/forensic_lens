@@ -1,0 +1,56 @@
+{% extends "layout.html" %}
+{% block title %}Issue Soulbound Credential - ANIMUS-Lens{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-8 col-xl-7">
+    <div class="card-panel mb-4">
+      <h2 class="mb-1"><i class="fas fa-id-badge text-info me-2"></i>Issue Soulbound Degree (ERC-721)</h2>
+      <p class="text-secondary mb-4">
+        Creates a student custodial wallet, mints a non-transferable Soulbound NFT, stores GDPR metadata off-chain, and stamps a verification QR code.
+      </p>
+
+      <form method="post" action="{{ url_for('issue') }}" enctype="multipart/form-data">
+        <div class="mb-3">
+          <label class="form-label" for="cert_id">Certificate ID</label>
+          <input type="text" name="cert_id" id="cert_id" class="form-control" placeholder="e.g. CERT-2026-001" required>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label" for="student_name">Student Full Name</label>
+          <input type="text" name="student_name" id="student_name" class="form-control" placeholder="e.g. Ananya Nair" required>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label" for="degree">Degree / Program</label>
+          <input type="text" name="degree" id="degree" class="form-control" placeholder="e.g. B.Sc. Computer Science" required>
+        </div>
+
+        <div class="mb-4">
+          <label class="form-label" for="file">Certificate Document (PDF, PNG, JPG)</label>
+          <input type="file" name="file" id="file" class="form-control" accept=".pdf,.png,.jpg,.jpeg" required>
+        </div>
+
+        <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
+          <i class="fas fa-shield-alt me-1"></i> Mint Soulbound Credential &amp; Stamp QR
+        </button>
+      </form>
+    </div>
+
+    {% if issued %}
+    <div class="card-panel">
+      <h4 class="text-success mb-3"><i class="fas fa-check-circle me-1"></i> Soulbound Token #{{ issued.token_id }} Issued</h4>
+      <p class="mb-1"><strong>Student:</strong> {{ issued.student_name }} ({{ issued.degree }})</p>
+      <p class="mb-1"><strong>Custodial Wallet:</strong> <code>{{ issued.student_wallet }}</code></p>
+      <p class="mb-1"><strong>Tx Hash:</strong> <code>{{ issued.tx_hash }}</code></p>
+      <p class="mb-3"><strong>Verify URL:</strong> <a href="{{ issued.verify_url }}" class="text-info">{{ issued.verify_url }}</a></p>
+      <div class="d-flex flex-wrap gap-3 align-items-center">
+        <img src="{{ issued.qr_url }}" alt="Verification QR Code" style="width: 112px; height: 112px; background: #fff; padding: 6px; border-radius: 8px;">
+        <a href="{{ issued.stamped_pdf_url }}" class="btn btn-outline-info">
+          <i class="fas fa-file-pdf me-1"></i> Download QR-Stamped PDF
+        </a>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

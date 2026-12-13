@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Verify Certificate - ANIMUS-Lens</title>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0f172a; color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+    }
+    .navbar {
+      background: #1e293b; padding: 1rem 2rem;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .navbar a { color: #38bdf8; text-decoration: none; font-weight: 700; font-size: 1.2rem; }
+    .wrap { max-width: 780px; margin: 2rem auto; padding: 0 1rem; }
+    .card {
+      background: #1e293b; border-radius: 12px; padding: 1.75rem;
+      border: 1px solid rgba(255,255,255,0.08); margin-bottom: 1.5rem;
+    }
+    .box {
+      background: #0f172a; border-radius: 8px; padding: 1rem 1.25rem;
+      border: 1px solid #334155; margin: 1rem 0; word-break: break-word;
+    }
+    .row-item { margin-bottom: 0.6rem; font-size: 0.95rem; }
+    .row-item strong { color: #94a3b8; }
+    .input {
+      width: 100%; padding: 0.75rem; border-radius: 8px;
+      background: #0f172a; border: 1px solid #334155; color: #f8fafc; margin-top: 0.4rem;
+    }
+    .btn {
+      width: 100%; padding: 0.85rem; margin-top: 1rem; border: none; border-radius: 8px;
+      background: #2563eb; color: #fff; font-weight: 600; font-size: 1rem; cursor: pointer;
+    }
+    .btn:hover { background: #1d4ed8; }
+    .ok { color: #4ade80; }
+    .warn { color: #f87171; }
+    .flash {
+      padding: 0.9rem 1.1rem; border-radius: 8px; margin-bottom: 1rem;
+      background: rgba(234, 179, 8, 0.15); border: 1px solid #eab308; color: #fef08a;
+    }
+  </style>
+</head>
+<body>
+  <nav class="navbar">
+    <a href="/"><i class="fas fa-shield-alt"></i> Animus-Lens Verifier</a>
+  </nav>
+
+  <div class="wrap">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for _, msg in messages %}
+          <div class="flash">{{ msg }}</div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    {% if metadata and step != "result" %}
+    <div class="card">
+      <h3><i class="fas fa-qrcode" style="color:#38bdf8;"></i> Step 1 Passed: Token #{{ token_id }} Loaded</h3>
+      <div class="box">
+        {% for attr in metadata.attributes %}
+          <div class="row-item"><strong>{{ attr.trait_type }}:</strong> {{ attr.value }}</div>
+        {% endfor %}
+        {% if owner_addr %}
+          <div class="row-item"><strong>On-Chain SBT Holder:</strong> <code>{{ owner_addr }}</code></div>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if step != "result" %}
+    <div class="card">
+      <h3><i class="fas fa-camera" style="color:#38bdf8;"></i> Step 2: Visual & OCR Forensic Check</h3>
+      <p style="color:#94a3b8; margin-top:0.4rem;">
+        Snap or upload a photo/PDF of the physical certificate so OCR and visual forensics can verify that printed text matches the issued record.
+      </p>
+      <form method="POST" action="{{ url_for('verify', token_id=token_id) if token_id else url_for('verify') }}" enctype="multipart/form-data">
+        {% if not token_id %}
+          <div style="margin-top:1rem;">
+            <label for="token_id_input">Token ID (optional if looking up by document text)</label>
+            <input type="number" id="token_id_input" name="token_id" class="input" placeholder="e.g. 1">
+          </div>
+        {% endif %}
+        <div style="margin-top:1rem;">
+          <label for="document_photo">Certificate Photo / Scan (JPG, PNG, PDF)</label>
+          <input type="file" id="document_photo" name="document_photo" class="input" accept="image/*,.pdf" capture="environment" required>
+        </div>
+        <button type="submit" class="btn"><i class="fas fa-search"></i> Run Forensic Verification</button>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if result %}
+    <div class="card">
+      <h3 class="{% if result.report.passed %}ok{% else %}warn{% endif %}">
+        {% if result.report.passed %}
+          <i class="fas fa-check-circle"></i> Forensic Check Passed — Consistent With Issued Credential
+        {% else %}
+          <i class="fas fa-exclamation-triangle"></i> Verification Warning / Potential Tampering Detected
+        {% endif %}
+      </h3>
+
+      <div class="box">
+        <div class="row-item"><strong>Token ID:</strong> {{ result.token_id if result.token_id else "N/A" }}</div>
+        <div class="row-item"><strong>AI Integrity Score:</strong> {{ result.report.confidence_score }}%</div>
+        <div class="row-item"><strong>Name Match Score:</strong> {{ result.report.name_match_score }}%</div>
+        <div class="row-item"><strong>Degree Match Score:</strong> {{ result.report.degree_match_score }}%</div>
+        <div class="row-item"><strong>Uploaded File SHA-256:</strong> <code>{{ result.uploaded_hash }}</code></div>
+        {% if result.expected_hash %}
+          <div class="row-item"><strong>Issued Digital Twin SHA-256:</strong> <code>{{ result.expected_hash }}</code></div>
+        {% endif %}
+        <div class="row-item"><strong>OCR Sample:</strong> {{ result.report.extracted_text_sample or "None" }}</div>
+
+        {% if result.report.flags %}
+          <div class="row-item" style="margin-top:0.75rem;">
+            <strong class="warn">Flags:</strong>
+            <ul style="margin:0.4rem 0 0 1.25rem;">
+              {% for f in result.report.flags %}
+                <li>{{ f }}</li>
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+      </div>
+
+      <a href="{{ url_for('verify') }}" style="color:#38bdf8; text-decoration:none;">← Verify Another Certificate</a>
+    </div>
+    {% endif %}
+  </div>
+</body>
+</html>
