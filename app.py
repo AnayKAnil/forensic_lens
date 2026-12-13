@@ -13,6 +13,7 @@ from pymongo import MongoClient
 from werkzeug.security import generate_password_hash, check_password_hash
 from web3 import Web3
 from eth_account import Account
+from PIL import Image, ImageDraw
 import qrcode
 import fitz  # PyMuPDF
 
@@ -42,16 +43,25 @@ app.secret_key = os.getenv(
 UPLOAD_FOLDER = BASE / "uploads"
 METADATA_DIR = BASE / "metadata_store"
 ISSUED_DOCS_DIR = BASE / "issued_docs"
-STATIC_QR_DIR = BASE / "static" / "qrcodes"
+STATIC_DIR = BASE / "static"
+STATIC_QR_DIR = STATIC_DIR / "qrcodes"
 
-for folder in (UPLOAD_FOLDER, METADATA_DIR, ISSUED_DOCS_DIR, STATIC_QR_DIR):
+for folder in (UPLOAD_FOLDER, METADATA_DIR, ISSUED_DOCS_DIR, STATIC_DIR, STATIC_QR_DIR):
     folder.mkdir(parents=True, exist_ok=True)
+
+DEFAULT_LOGO_PATH = STATIC_DIR / "animus-logo.png"
+if not DEFAULT_LOGO_PATH.exists():
+    logo_img = Image.new("RGB", (256, 256), color=(11, 17, 32))
+    draw = ImageDraw.Draw(logo_img)
+    draw.ellipse((28, 28, 228, 228), outline=(56, 189, 248), width=8)
+    draw.text((76, 118), "ANIMUS", fill=(226, 232, 240))
+    logo_img.save(DEFAULT_LOGO_PATH)
 
 app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
 TRANSACTIONS_FILE = BASE / "transactions.json"
 
 # --- MongoDB Atlas Setup (Optional / Graceful Fallback) ---
-MONGO_URI = os.getenv("MONGO_URI")
+MONGO_URI = os.getenv("MONGO_URI", "").strip()
 institutions_col = None
 records_col = None
 if MONGO_URI:
@@ -64,10 +74,12 @@ if MONGO_URI:
         print(f"MongoDB connection warning: {exc}")
 
 # --- Web3 & Soulbound Contract Setup ---
-RPC_URL = os.getenv("RPC_URL", os.getenv("INFURA_URL", "http://127.0.0.1:8545"))
-ADMIN_PRIVATE_KEY = os.getenv("ADMIN_PRIVATE_KEY", os.getenv("PRIVATE_KEY", ""))
-ADMIN_ADDRESS = os.getenv("ADMIN_ADDRESS", os.getenv("ACCOUNT_ADDRESS", ""))
+RPC_URL = os.getenv("RPC_URL", os.getenv("INFURA_URL", "http://127.0.0.1:8545")).strip()
+ADMIN_PRIVATE_KEY = os.getenv("ADMIN_PRIVATE_KEY", os.getenv("PRIVATE_KEY", "")).strip()
+ADMIN_ADDRESS = os.getenv("ADMIN_ADDRESS", os.getenv("ACCOUNT_ADDRESS", "")).strip()
+ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "").strip()
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:5000").rstrip("/")
+FLASK_DEBUG = os.getenv("FLASK_DEBUG", "false").strip().lower() in {"1", "true", "yes"}
 
 w3 = Web3(Web3.HTTPProvider(RPC_URL))
 try:
@@ -92,12 +104,36 @@ if not ABI and ABI_FILE.exists():
         ABI = json.load(f)
 
 if not CONTRACT_ADDRESS:
-    CONTRACT_ADDRESS = os.getenv("CONTRACT_ADDRESS", "0x5FbDB2315678afecb367f032d93F642f64180aa3")
+    CONTRACT_ADDRESS = os.getenv("CONTRACT_ADDRESS", "0x73511669fd4dE447feD18BB79bAFeAC93aB7F31f")
 
 CONTRACT_ADDRESS = Web3.to_checksum_address(CONTRACT_ADDRESS.strip())
 contract = w3.eth.contract(address=CONTRACT_ADDRESS, abi=ABI) if ABI else None
+HAS_SET_TOKEN_URI = any(
+    isinstance(item, dict) and item.get("type") == "function" and item.get("name") == "setTokenURI"
+    for item in (ABI or [])
+)
 
 ocr_reader = create_ocr_reader()
+
+
+def _is_authorized_issuer() -> bool:
+    if "institution_id" in session or session.get("admin_authorized"):
+        return True
+
+    provided_key = (
+        request.headers.get("X-Admin-Key")
+        or request.args.get("admin_key")
+        or request.form.get("admin_key")
+    )
+    if ADMIN_API_KEY and provided_key and provided_key == ADMIN_API_KEY:
+        session["admin_authorized"] = True
+        return True
+
+    # Allow local dev testing when FLASK_DEBUG is enabled and no ADMIN_API_KEY is configured
+    if FLASK_DEBUG and not ADMIN_API_KEY:
+        return True
+
+    return False
 
 
 @app.template_filter("timestamp_format")
@@ -165,11 +201,14 @@ def extract_minted_token_id(tx_receipt) -> int:
                 return int(transfer_events[0]["args"]["tokenId"])
         except Exception:
             pass
-    # Fallback for ERC-721 Transfer topic when ABI has no event entry
     transfer_topic = Web3.keccak(text="Transfer(address,address,uint256)").hex()
     for log in tx_receipt.get("logs", []):
         topics = [t.hex() if hasattr(t, "hex") else str(t) for t in log.get("topics", [])]
-        if topics and topics[0].lower().removeprefix("0x") == transfer_topic.removeprefix("0x") and len(topics) >= 4:
+        if (
+            topics
+            and topics[0].lower().removeprefix("0x") == transfer_topic.removeprefix("0x")
+            and len(topics) >= 4
+        ):
             return int(topics[3], 16)
     raise RuntimeError("Could not parse minted tokenId from transaction receipt.")
 
@@ -193,7 +232,6 @@ def generate_qr_and_stamp_pdf(input_path: Path, token_id: int, output_pdf_path: 
         doc.close()
         return output_pdf_path, qr_path, verify_url
 
-    # If an image was uploaded, wrap page 1 with QR stamped in bottom-right
     doc = fitz.open()
     page = doc.new_page(width=595, height=842)
     page.insert_image(fitz.Rect(36, 36, 559, 680), filename=str(input_path))
@@ -208,6 +246,8 @@ def generate_qr_and_stamp_pdf(input_path: Path, token_id: int, output_pdf_path: 
 def api_metadata(token_id: int):
     path = METADATA_DIR / f"{token_id}.json"
     if request.method == "DELETE":
+        if not _is_authorized_issuer():
+            abort(401, description="Unauthorized deletion attempt.")
         if path.exists():
             path.unlink()
             return jsonify({"deleted": True, "token_id": token_id})
@@ -287,6 +327,10 @@ def logout():
 # --- Custodial Soulbound Issuance ---
 @app.route("/issue", methods=["GET", "POST"])
 def issue():
+    if not _is_authorized_issuer():
+        flash("Authentication required to issue credentials.", "warning")
+        return redirect(url_for("login"))
+
     if request.method == "POST":
         cert_id = request.form.get("cert_id", "").strip()
         student_name = request.form.get("student_name", "").strip()
@@ -309,10 +353,9 @@ def issue():
             student_account = Account.create()
             student_wallet = student_account.address
 
-            admin_addr = Web3.to_checksum_address(ADMIN_ADDRESS.strip())
+            admin_addr = Web3.to_checksum_address(ADMIN_ADDRESS)
             nonce = w3.eth.get_transaction_count(admin_addr)
 
-            # Predict next token ID or mint and read actual tokenId from receipt
             provisional_uri = f"{PUBLIC_BASE_URL}/api/metadata/pending"
             tx = contract.functions.mintCert(student_wallet, provisional_uri).build_transaction({
                 "from": admin_addr,
@@ -320,24 +363,26 @@ def issue():
                 "gas": 500000,
                 "gasPrice": w3.eth.gas_price,
             })
-            signed_tx = w3.eth.account.sign_transaction(tx, private_key=ADMIN_PRIVATE_KEY.strip())
+            signed_tx = w3.eth.account.sign_transaction(tx, private_key=ADMIN_PRIVATE_KEY)
             tx_hash_bytes = w3.eth.send_raw_transaction(signed_tx.raw_transaction)
             receipt = w3.eth.wait_for_transaction_receipt(tx_hash_bytes)
-            tx_hash_hex = receipt.transactionHash.hex()
+            tx_hash_hex = Web3.to_hex(receipt.transactionHash)
 
             token_id = extract_minted_token_id(receipt)
             final_uri = f"{PUBLIC_BASE_URL}/api/metadata/{token_id}"
 
-            # Update tokenURI to exact token_id endpoint if contract supports setTokenURI
-            if hasattr(contract.functions, "setTokenURI"):
-                uri_tx = contract.functions.setTokenURI(token_id, final_uri).build_transaction({
-                    "from": admin_addr,
-                    "nonce": w3.eth.get_transaction_count(admin_addr),
-                    "gas": 200000,
-                    "gasPrice": w3.eth.gas_price,
-                })
-                signed_uri = w3.eth.account.sign_transaction(uri_tx, private_key=ADMIN_PRIVATE_KEY.strip())
-                w3.eth.wait_for_transaction_receipt(w3.eth.send_raw_transaction(signed_uri.raw_transaction))
+            if HAS_SET_TOKEN_URI:
+                try:
+                    uri_tx = contract.functions.setTokenURI(token_id, final_uri).build_transaction({
+                        "from": admin_addr,
+                        "nonce": w3.eth.get_transaction_count(admin_addr),
+                        "gas": 200000,
+                        "gasPrice": w3.eth.gas_price,
+                    })
+                    signed_uri = w3.eth.account.sign_transaction(uri_tx, private_key=ADMIN_PRIVATE_KEY)
+                    w3.eth.wait_for_transaction_receipt(w3.eth.send_raw_transaction(signed_uri.raw_transaction))
+                except Exception as uri_exc:
+                    print(f"setTokenURI skipped/failed: {uri_exc}")
 
             save_token_metadata(token_id, student_name, degree, cert_id, student_wallet, doc_hash)
 
@@ -394,7 +439,6 @@ def download_stamped_cert(token_id: int):
 def verify():
     token_id_param = request.args.get("token_id") or request.form.get("token_id")
 
-    # Step 1 (GET with token_id): Show QR-resolved metadata challenge & photo capture form
     if request.method == "GET" and token_id_param:
         try:
             tid = int(token_id_param)
@@ -423,7 +467,6 @@ def verify():
             result=None,
         )
 
-    # Step 2 (POST): Inspect uploaded photo/PDF against ERC-721 off-chain metadata
     if request.method == "POST":
         photo = request.files.get("document_photo") or request.files.get("file")
         if not photo:
@@ -478,4 +521,4 @@ if __name__ == "__main__":
     if not TRANSACTIONS_FILE.exists():
         with open(TRANSACTIONS_FILE, "w", encoding="utf-8") as f:
             json.dump({}, f)
-    app.run(debug=True, use_reloader=False, port=5000)
+    app.run(host="0.0.0.0", port=5000, debug=FLASK_DEBUG, use_reloader=False)
