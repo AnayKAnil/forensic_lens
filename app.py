@@ -187,6 +187,56 @@ def load_token_metadata(token_id):
         return json.load(f)
 
 
+def _iter_metadata_newest_first():
+    items = []
+    for path in METADATA_DIR.glob("*.json"):
+        try:
+            tid = int(path.stem)
+            with open(path, "r", encoding="utf-8") as f:
+                items.append((tid, json.load(f)))
+        except (ValueError, OSError, json.JSONDecodeError):
+            continue
+    return sorted(items, key=lambda x: x[0], reverse=True)
+
+
+def find_tokens_by_cert_id(cert_id: str):
+    """Token ids whose stored Certificate ID matches (case-insensitive), newest first."""
+    wanted = (cert_id or "").strip().lower()
+    if not wanted:
+        return []
+    found = []
+    for tid, data in _iter_metadata_newest_first():
+        for attr in data.get("attributes", []):
+            if attr.get("trait_type") == "Certificate ID" and str(attr.get("value", "")).strip().lower() == wanted:
+                found.append(tid)
+                break
+    return found
+
+
+def get_onchain_owner(token_id: int):
+    """Return the SBT holder address, or None if the token is not on the connected chain."""
+    if contract is None:
+        return None
+    try:
+        return contract.functions.ownerOf(token_id).call()
+    except Exception:
+        return None
+
+
+def find_existing_issue(cert_id: str, doc_hash: str):
+    """Token id already live on the chain with this Certificate ID or this exact file, else None."""
+    wanted = (cert_id or "").strip().lower()
+    for tid, data in _iter_metadata_newest_first():
+        attrs = {
+            a.get("trait_type"): str(a.get("value", "")).strip().lower()
+            for a in data.get("attributes", []) if isinstance(a, dict)
+        }
+        if attrs.get("Certificate ID") == wanted or attrs.get("Digital Twin Hash") == (doc_hash or "").lower():
+            if get_onchain_owner(tid) is not None:
+                return tid
+    return None
+
+
 def extract_minted_token_id(tx_receipt) -> int:
     if contract is not None:
         try:
@@ -352,6 +402,12 @@ def issue():
 
         try:
             doc_hash = compute_sha256_hex(raw_upload)
+
+            existing = find_existing_issue(cert_id, doc_hash)
+            if existing is not None:
+                flash(f"Already issued: this Certificate ID or file is token #{existing}. Nothing new was minted.", "warning")
+                return redirect(url_for("issue", issued=existing))
+
             student_account = Account.create()
             student_wallet = student_account.address
 
@@ -388,8 +444,7 @@ def issue():
 
             save_token_metadata(token_id, student_name, degree, cert_id, student_wallet, doc_hash)
 
-            stamped_pdf = ISSUED_DOCS_DIR / f"stamped_token_{token_id}.pdf"
-            _, qr_path, verify_url = generate_qr_and_stamp_pdf(raw_upload, token_id, stamped_pdf)
+            verify_url = f"{PUBLIC_BASE_URL}/verify?token_id={token_id}"
 
             record_summary = {
                 "token_id": token_id,
@@ -400,8 +455,6 @@ def issue():
                 "doc_hash": doc_hash,
                 "tx_hash": tx_hash_hex,
                 "verify_url": verify_url,
-                "qr_url": url_for("static", filename=f"qrcodes/{qr_path.name}"),
-                "stamped_pdf_url": url_for("download_stamped_cert", token_id=token_id),
             }
             save_transaction(token_id, record_summary)
 
@@ -416,7 +469,7 @@ def issue():
                     print(f"MongoDB insert warning: {exc}")
 
             flash(f"Minted Soulbound Token #{token_id} for {student_name}.", "success")
-            return render_template("issue.html", issued=record_summary, CONTRACT_ADDRESS=CONTRACT_ADDRESS)
+            return redirect(url_for("issue", issued=token_id))
 
         except Exception as exc:
             flash(f"Minting failed: {exc}", "danger")
@@ -425,7 +478,11 @@ def issue():
             if raw_upload.exists():
                 raw_upload.unlink(missing_ok=True)
 
-    return render_template("issue.html", issued=None, CONTRACT_ADDRESS=CONTRACT_ADDRESS)
+    issued = None
+    issued_id = request.args.get("issued", "").strip()
+    if issued_id.isdigit():
+        issued = load_transactions().get(issued_id)
+    return render_template("issue.html", issued=issued, CONTRACT_ADDRESS=CONTRACT_ADDRESS)
 
 
 @app.route("/issued_doc/<int:token_id>")
@@ -440,6 +497,16 @@ def download_stamped_cert(token_id: int):
 @app.route("/verify", methods=["GET", "POST"])
 def verify():
     token_id_param = request.args.get("token_id") or request.form.get("token_id")
+    cert_id_param = (request.args.get("cert_id") or request.form.get("cert_id") or "").strip()
+
+    # Public lookup: a verifier can type the Certificate ID printed on the document instead of using a QR code.
+    if not token_id_param and cert_id_param:
+        candidates = find_tokens_by_cert_id(cert_id_param)
+        found = next((t for t in candidates if contract is None or get_onchain_owner(t) is not None), None)
+        if found is None:
+            flash(f"No issued certificate found with ID '{cert_id_param}'.", "warning")
+            return render_template("verify.html", step="upload", result=None)
+        token_id_param = str(found)
 
     if request.method == "GET" and token_id_param:
         try:
@@ -453,12 +520,10 @@ def verify():
             flash(f"Token #{tid} metadata not found or deleted under GDPR/DPDP.", "warning")
             return render_template("verify.html", step="upload", result=None)
 
-        owner_addr = None
-        if contract is not None:
-            try:
-                owner_addr = contract.functions.ownerOf(tid).call()
-            except Exception:
-                owner_addr = None
+        owner_addr = get_onchain_owner(tid)
+        if contract is not None and owner_addr is None:
+            flash(f"Record #{tid} exists locally but was not found on the blockchain.", "warning")
+            return render_template("verify.html", step="upload", result=None)
 
         return render_template(
             "verify.html",
@@ -483,6 +548,14 @@ def verify():
                 tid = None
 
         metadata = load_token_metadata(tid) if tid is not None else None
+        if metadata is None:
+            flash("No issued record found. Enter the Certificate ID printed on the certificate (or a token ID).", "warning")
+            return render_template("verify.html", step="upload", result=None)
+        owner_addr = get_onchain_owner(tid)
+        if contract is not None and owner_addr is None:
+            flash(f"Record #{tid} was not found on the blockchain.", "warning")
+            return render_template("verify.html", step="upload", result=None)
+
         temp_path = UPLOAD_FOLDER / f"{int(time.time())}_{photo.filename}"
         photo.save(temp_path)
 
@@ -505,6 +578,7 @@ def verify():
             "report": report,
             "uploaded_hash": uploaded_hash,
             "expected_hash": expected_hash,
+            "owner_addr": owner_addr,
             "hash_matches": bool(expected_hash) and (uploaded_hash.lower() == expected_hash.lower()),
         }
 
