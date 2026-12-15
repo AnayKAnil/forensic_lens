@@ -1,1 +1,1 @@
-export default { paths: { sources: './contract' }, solidity: { version: '0.8.20', settings: { evmVersion: 'paris' } } };
+export default { paths: { sources: './contracts' }, solidity: { version: '0.8.20', settings: { evmVersion: 'paris' } } };

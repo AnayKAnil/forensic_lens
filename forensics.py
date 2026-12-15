@@ -40,6 +40,7 @@ def analyze_document_forensics(file_path, ocr_reader, expected_metadata: dict | 
     bgr_img = _load_bgr_image(path_obj)
 
     flags = []
+    notes = []  # informational only: never fail a document or lower the score
     confidence_score = 100
     tampering_detected = False
     extracted_raw = ""
@@ -53,17 +54,19 @@ def analyze_document_forensics(file_path, ocr_reader, expected_metadata: dict | 
             "degree_match_score": 0,
             "cert_id_detected": False,
             "flags": ["Unsupported or unreadable document format for visual scan."],
+            "notes": [],
             "extracted_text_sample": "",
         }
 
     # 1. Visual blur / over-smoothing check (Laplacian variance)
     gray = cv2.cvtColor(bgr_img, cv2.COLOR_BGR2GRAY)
     laplacian_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    # Screenshots and phone photos are accepted, so blur is NOT treated as tampering.
+    # It only tells the verifier that OCR results may be less reliable.
     if laplacian_var < 40.0:
-        tampering_detected = True
-        confidence_score -= 30
-        flags.append(
-            f"Abnormal pixel variance ({laplacian_var:.1f}): possible blur, smudge, or cut-and-paste edit."
+        notes.append(
+            f"Low image sharpness ({laplacian_var:.1f}): this looks like a screenshot or low-quality photo, "
+            "so text matching may be less reliable."
         )
 
     # 2. EasyOCR text extraction
@@ -133,5 +136,6 @@ def analyze_document_forensics(file_path, ocr_reader, expected_metadata: dict | 
         "degree_match_score": degree_score,
         "cert_id_detected": cert_id_found,
         "flags": flags,
+        "notes": notes,
         "extracted_text_sample": extracted_raw[:250],
     }

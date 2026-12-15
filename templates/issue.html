@@ -6,10 +6,10 @@
     <div class="card-panel mb-4">
       <h2 class="mb-1"><i class="fas fa-id-badge text-info me-2"></i>Issue Soulbound Degree (ERC-721)</h2>
       <p class="text-secondary mb-4">
-        Creates a student custodial wallet, mints a non-transferable Soulbound NFT, stores GDPR metadata off-chain, and stamps a verification QR code.
+        Creates a student custodial wallet, mints a non-transferable Soulbound NFT and stores GDPR metadata off-chain. The original certificate file is not modified.
       </p>
 
-      <form method="post" action="{{ url_for('issue') }}" enctype="multipart/form-data">
+      <form id="issue-form" method="post" action="{{ url_for('issue') }}" enctype="multipart/form-data">
         <div class="mb-3">
           <label class="form-label" for="cert_id">Certificate ID</label>
           <input type="text" name="cert_id" id="cert_id" class="form-control" placeholder="e.g. CERT-2026-001" required>
@@ -30,8 +30,8 @@
           <input type="file" name="file" id="file" class="form-control" accept=".pdf,.png,.jpg,.jpeg" required>
         </div>
 
-        <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
-          <i class="fas fa-shield-alt me-1"></i> Mint Soulbound Credential &amp; Stamp QR
+        <button id="issue-btn" type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
+          <i class="fas fa-shield-alt me-1"></i> Mint Soulbound Credential
         </button>
       </form>
     </div>
@@ -42,15 +42,25 @@
       <p class="mb-1"><strong>Student:</strong> {{ issued.student_name }} ({{ issued.degree }})</p>
       <p class="mb-1"><strong>Custodial Wallet:</strong> <code>{{ issued.student_wallet }}</code></p>
       <p class="mb-1"><strong>Tx Hash:</strong> <code>{{ issued.tx_hash }}</code></p>
-      <p class="mb-3"><strong>Verify URL:</strong> <a href="{{ issued.verify_url }}" class="text-info">{{ issued.verify_url }}</a></p>
-      <div class="d-flex flex-wrap gap-3 align-items-center">
-        <img src="{{ issued.qr_url }}" alt="Verification QR Code" style="width: 112px; height: 112px; background: #fff; padding: 6px; border-radius: 8px;">
-        <a href="{{ issued.stamped_pdf_url }}" class="btn btn-outline-info">
-          <i class="fas fa-file-pdf me-1"></i> Download QR-Stamped PDF
-        </a>
-      </div>
+      <p class="mb-1"><strong>Verify URL:</strong> <a href="{{ issued.verify_url }}" class="text-info">{{ issued.verify_url }}</a></p>
     </div>
     {% endif %}
   </div>
 </div>
+
+<script>
+document.getElementById('issue-form').addEventListener('submit', function (e) {
+  var f = this;
+  var file = f.file.files[0] ? f.file.files[0].name : '(none)';
+  var msg = 'Issue this certificate on the blockchain?\n\n' +
+            'Certificate ID: ' + f.cert_id.value + '\n' +
+            'Student: ' + f.student_name.value + '\n' +
+            'Degree: ' + f.degree.value + '\n' +
+            'File: ' + file + '\n\nThis cannot be undone.';
+  if (!confirm(msg)) { e.preventDefault(); return; }
+  var b = document.getElementById('issue-btn');
+  b.disabled = true;
+  b.innerHTML = 'Minting, please wait...';
+});
+</script>
 {% endblock %}

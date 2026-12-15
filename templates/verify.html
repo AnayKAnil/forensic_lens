@@ -62,7 +62,7 @@
 
     {% if metadata and step != "result" %}
     <div class="card">
-      <h3><i class="fas fa-qrcode" style="color:#38bdf8;"></i> Step 1 Passed: Token #{{ token_id }} Loaded</h3>
+      <h3><i class="fas fa-id-card" style="color:#38bdf8;"></i> Step 1 Passed: Token #{{ token_id }} Loaded</h3>
       <div class="box">
         {% for attr in metadata.attributes %}
           <div class="row-item"><strong>{{ attr.trait_type }}:</strong> {{ attr.value }}</div>
@@ -78,13 +78,13 @@
     <div class="card">
       <h3><i class="fas fa-camera" style="color:#38bdf8;"></i> Step 2: Visual & OCR Forensic Check</h3>
       <p style="color:#94a3b8; margin-top:0.4rem;">
-        Snap or upload a photo/PDF of the physical certificate so OCR and visual forensics can verify that printed text matches the issued record.
+        Upload a clear PDF or photo of the certificate. OCR and visual forensics check that the printed text matches the issued record.
       </p>
       <form method="POST" action="{{ url_for('verify', token_id=token_id) if token_id else url_for('verify') }}" enctype="multipart/form-data">
         {% if not token_id %}
           <div style="margin-top:1rem;">
-            <label for="token_id_input">Token ID (optional if looking up by document text)</label>
-            <input type="number" id="token_id_input" name="token_id" class="input" placeholder="e.g. 1">
+            <label for="cert_id_input">Certificate ID (printed on the certificate)</label>
+            <input type="text" id="cert_id_input" name="cert_id" class="input" placeholder="e.g. CERT-2026-001">
           </div>
         {% endif %}
         <div style="margin-top:1rem;">
@@ -112,10 +112,27 @@
         <div class="row-item"><strong>Name Match Score:</strong> {{ result.report.name_match_score }}%</div>
         <div class="row-item"><strong>Degree Match Score:</strong> {{ result.report.degree_match_score }}%</div>
         <div class="row-item"><strong>Uploaded File SHA-256:</strong> <code>{{ result.uploaded_hash }}</code></div>
+        {% if result.owner_addr %}
+          <div class="row-item"><strong>On-Chain SBT Holder:</strong> <code>{{ result.owner_addr }}</code></div>
+        {% endif %}
         {% if result.expected_hash %}
+          <div class="row-item"><strong>Exact original file:</strong>
+            {% if result.hash_matches %}<span class="ok">Yes, byte-for-byte match</span>{% else %}<span class="warn">No (expected for photos, scans and screenshots)</span>{% endif %}
+          </div>
           <div class="row-item"><strong>Issued Digital Twin SHA-256:</strong> <code>{{ result.expected_hash }}</code></div>
         {% endif %}
         <div class="row-item"><strong>OCR Sample:</strong> {{ result.report.extracted_text_sample or "None" }}</div>
+
+        {% if result.report.notes %}
+          <div class="row-item" style="margin-top:0.75rem;">
+            <strong style="color:#fbbf24;">Note:</strong>
+            <ul style="margin:0.4rem 0 0 1.25rem; color:#fde68a;">
+              {% for n in result.report.notes %}
+                <li>{{ n }}</li>
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
 
         {% if result.report.flags %}
           <div class="row-item" style="margin-top:0.75rem;">
